@@ -30,69 +30,103 @@ public class Server {
             Iterator<SelectionKey> iterator = selector.selectedKeys().iterator();
             while(iterator.hasNext()) {
                 SelectionKey key = iterator.next();
-
                 iterator.remove();
 
-                if (key.isAcceptable()) {
-                    SocketChannel client = server.accept();
-                    client.configureBlocking(false);
-                    client.register(selector, SelectionKey.OP_READ,  new ClientState());
-                    System.out.println("\nAccepted connection from " + client.getRemoteAddress());
-                }
-                else if (key.isReadable()) {
-                    SocketChannel clientChannel = (SocketChannel)key.channel();
-                    ClientState clientState = (ClientState)key.attachment();
-
-                    /// записываем сообщение в буфер конкретного клиента
-                    int n = clientChannel.read(clientState.readBuffer);
-                    if(n == -1) {
-                        System.out.println("Connection " + clientChannel.getRemoteAddress() + "closed");
-                        key.cancel();
-                        clientChannel.close();
+                try {
+                    /// Проверим не отменили ли мы ранее ключ
+                    if (!key.isAcceptable()) {
                         continue;
                     }
-
-                    /// Ищем нулевой байт в сообщении клиента
-                    ByteBuffer b = clientState.readBuffer;
-                    int pos_b = b.position();
-                    int nullBytePosition = -1;
-                    for(int i = 0; i < pos_b; i++) {
-                        if(b.get(i) == 0) {
-                            nullBytePosition = i;
-                        }
+                    /// Обрабатываем приём клиента
+                    if (key.isAcceptable()) {
+                        handleAccept(key);
                     }
-
-                    /// Если буфер уже переполнен, то закрываем соединение
-                    if(nullBytePosition == -1) {
-                        if(!b.hasRemaining()) {
-                            clientChannel.close();
-                            key.cancel();
-                            System.out.println("Connection " + clientChannel.getRemoteAddress() + "closed because of too long name");
-                        }
-                        continue;
+                    /// Обрабатываем чтение с клиента
+                    else if (key.isReadable()) {
+                        handleRead(key);
                     }
-
-                    /// записываем имя в состояние клиента
-                    clientState.name = new String(b.array(), 0, nullBytePosition, StandardCharsets.US_ASCII);
-                    System.out.println("Accepted name: \"" + clientState.name + "\" from " + clientChannel.getRemoteAddress());
-
-                    /// Записываем клиенту какой-то ответ в его выходной буффер
-                    String answer = "Got your name: " + clientState.name;
-                    clientState.writeBuffer = ByteBuffer.wrap(answer.getBytes(StandardCharsets.US_ASCII));
-                    key.interestOps(SelectionKey.OP_WRITE);//Помечаем что теперь нас интересует возможность писать в буфер
-                }
-                else if (key.isWritable()) {
-                    SocketChannel clientChannel = (SocketChannel)key.channel();
-                    ClientState clientState = (ClientState)key.attachment();
-
-                    clientChannel.write(clientState.writeBuffer);
-                    if(!clientState.writeBuffer.hasRemaining()) {
-                        System.out.println("Answer to " + clientState.name + " send. Connetion closed");
-                        clientChannel.close();
-                        key.cancel();
+                    /// Обрабатываем запись в клиент
+                    else if (key.isWritable()) {
+                        handleWrite(key);
                     }
+                } catch (IOException e) {
+                    System.out.println(e.getMessage());
+                    close(key);
                 }
             }
+        }
+    }
+
+
+    static void handleAccept(SelectionKey key) throws IOException {
+        ServerSocketChannel clientChannel = (ServerSocketChannel)key.channel();
+        SocketChannel client = clientChannel.accept();
+        if(client == null) {
+            return;
+        }
+        client.configureBlocking(false);
+        client.register(key.selector(), SelectionKey.OP_READ,  new ClientState());
+        System.out.println("\nAccepted connection from " + client.getRemoteAddress());
+    }
+
+
+    static void handleRead(SelectionKey key) throws IOException {
+        SocketChannel clientChannel = (SocketChannel)key.channel();
+        ClientState clientState = (ClientState)key.attachment();
+
+        int n = clientChannel.read(clientState.readBuffer);
+        if(n == -1) {
+            close(key);
+            System.out.println("Connection " + clientChannel.getRemoteAddress() + "closed");
+        }
+
+        /// Ищем нулевой байт в сообщении клиента
+        ByteBuffer b = clientState.readBuffer;
+        int pos_b = b.position();
+        int nullBytePosition = -1;
+        for(int i = 0; i < pos_b; i++) {
+            if(b.get(i) == 0) {
+                nullBytePosition = i;
+            }
+        }
+
+        /// Если буфер уже переполнен, то закрываем соединение
+        if(nullBytePosition == -1) {
+            if(!b.hasRemaining()) {
+                close(key);
+                System.out.println("Connection " + clientChannel.getRemoteAddress() + "closed because of too long name");
+            }
+            return;
+        }
+
+        /// записываем имя в состояние клиента
+        clientState.name = new String(b.array(), 0, nullBytePosition, StandardCharsets.US_ASCII);
+        System.out.println("Accepted name: \"" + clientState.name + "\" from " + clientChannel.getRemoteAddress());
+
+        /// Записываем клиенту какой-то ответ в его выходной буффер
+        String answer = "Got your name: " + clientState.name;
+        clientState.writeBuffer = ByteBuffer.wrap(answer.getBytes(StandardCharsets.US_ASCII));
+        key.interestOps(SelectionKey.OP_WRITE);//Помечаем что теперь нас интересует возможность писать в буфер
+    }
+
+
+    static void handleWrite(SelectionKey key) throws IOException {
+        SocketChannel clientChannel = (SocketChannel)key.channel();
+        ClientState clientState = (ClientState)key.attachment();
+
+        clientChannel.write(clientState.writeBuffer);
+        if(!clientState.writeBuffer.hasRemaining()) {
+            close(key);
+            System.out.println("Answer to " + clientState.name + " send. Connetion closed");
+        }
+    }
+
+
+    static void close(SelectionKey key) {
+        key.cancel();
+        try {
+            key.channel().close();
+        } catch (IOException ignored) {
         }
     }
 }
