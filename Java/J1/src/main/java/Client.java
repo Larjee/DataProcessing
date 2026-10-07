@@ -1,22 +1,36 @@
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.net.Socket;
-import java.net.UnknownHostException;
-
-
 import java.io.*;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.ArrayList;
 
 public class Client {
-    public static void main(String[] args) throws IOException {
-        if  (args.length != 3) {
-            System.out.println("Usage: java Client <address> <port> <name>");
+    public static void main(String[] args) throws Exception {
+        int delay = 0;
+        boolean abort = false;
+        List<String> options = new ArrayList<>();
+
+        for(int i = 0; i < args.length; i++) {
+            if (args[i].equals("--abort")) {
+                abort = true;
+            }
+            else if (args[i].equals("--delay") && i+1 < args.length) {
+                delay = Integer.parseInt(args[++i]);
+            }
+            else {
+                options.add(args[i]);
+            }
+        }
+
+        if  (options.size() != 3) {
+            System.out.println("Usage: java Client <address> <port> <name>\nOptions: [--delay milliseconds], [--abort]");
             System.exit(1);
         }
-        String address =  args[0];
-        int port = Integer.parseInt(args[1]);
-        String name = args[2];
+
+        /// Параметры вызова
+        String address = options.get(0);
+        int port = Integer.parseInt(options.get(1));
+        String name = options.get(2);
 
         try(Socket server = new Socket(address, port)){
             OutputStream out = server.getOutputStream();
@@ -25,8 +39,17 @@ public class Client {
             out.write(0);
             out.flush();
 
+            if (abort) {
+                System.out.println("Aborting");
+                return;
+            }
+            if (delay > 0) {
+                System.out.println("Sleeping " + delay + " milliseconds...");
+                Thread.sleep(delay);
+            }
+
             byte[] response = server.getInputStream().readAllBytes();
-            System.out.println(new String(response, 0, response.length, StandardCharsets.US_ASCII));
+            //System.out.println(new String(response, 0, response.length, StandardCharsets.US_ASCII));
         }
     }
 

@@ -9,6 +9,7 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
+import java.util.Arrays;
 import java.util.Iterator;
 
 import org.bouncycastle.cert.X509v3CertificateBuilder;
@@ -34,7 +35,7 @@ public class Server {
 
                 try {
                     /// Проверим не отменили ли мы ранее ключ
-                    if (!key.isAcceptable()) {
+                    if (!key.isValid()) {
                         continue;
                     }
                     /// Обрабатываем приём клиента
@@ -103,9 +104,15 @@ public class Server {
         clientState.name = new String(b.array(), 0, nullBytePosition, StandardCharsets.US_ASCII);
         System.out.println("Accepted name: \"" + clientState.name + "\" from " + clientChannel.getRemoteAddress());
 
-        /// Записываем клиенту какой-то ответ в его выходной буффер
-        String answer = "Got your name: " + clientState.name;
-        clientState.writeBuffer = ByteBuffer.wrap(answer.getBytes(StandardCharsets.US_ASCII));
+        /// Записываем клиенту какой-то ответ в его выходной буфер
+        //String answer = "Got your name: " + clientState.name;
+
+        int longAnswer_size = 5*1024*1024;
+        byte[] longAnswer = new byte[longAnswer_size];
+        Arrays.fill(longAnswer, (byte)'b');
+        longAnswer[longAnswer_size - 1] = '\n';
+        clientState.writeBuffer = ByteBuffer.wrap(longAnswer);
+        //clientState.writeBuffer = ByteBuffer.wrap(answer.getBytes(StandardCharsets.US_ASCII));
         key.interestOps(SelectionKey.OP_WRITE);//Помечаем что теперь нас интересует возможность писать в буфер
     }
 
@@ -114,11 +121,14 @@ public class Server {
         SocketChannel clientChannel = (SocketChannel)key.channel();
         ClientState clientState = (ClientState)key.attachment();
 
-        clientChannel.write(clientState.writeBuffer);
+        int n = clientChannel.write(clientState.writeBuffer);
+        System.out.println("Written to: " + clientState.name + n + " bytes. Remaining: " + clientState.writeBuffer.remaining());
+
         if(!clientState.writeBuffer.hasRemaining()) {
             close(key);
             System.out.println("Answer to " + clientState.name + " send. Connetion closed");
         }
+
     }
 
 
