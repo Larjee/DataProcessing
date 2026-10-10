@@ -9,4 +9,13 @@ public class ClientState {
 
     /// Сюда будем писать
     ByteBuffer writeBuffer;
+
+    Phase phase = Phase.READING_NAME;
+
+    /// Фаза обработки клиента
+    enum Phase {
+        READING_NAME,
+        WAITING,
+        WRITING
+    }
 }

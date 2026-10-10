@@ -11,14 +11,27 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.bouncycastle.cert.X509v3CertificateBuilder;
 
 public class Server {
+    static Selector selector;
+    static ExecutorService generators;
+    static final Queue<Result> ready = new ConcurrentLinkedQueue<>();
+
+    record Result(SelectionKey key, byte[] data) {}
+
+
     public static void main(String[] args) throws IOException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8080;
+        int nThreads = args.length > 1 ? Integer.parseInt(args[1]) : 8;
 
-        Selector selector = Selector.open();
+        selector = Selector.open();
+        generators = Executors.newFixedThreadPool(nThreads);
 
         ///Конфигурируем сервер
         ServerSocketChannel server= ServerSocketChannel.open();
@@ -26,8 +39,10 @@ public class Server {
         server.configureBlocking(false);
         server.register(selector, SelectionKey.OP_ACCEPT, new ClientState());
 
+
         while (true) {
             selector.select();
+            processReady();
             Iterator<SelectionKey> iterator = selector.selectedKeys().iterator();
             while(iterator.hasNext()) {
                 SelectionKey key = iterator.next();
@@ -75,6 +90,16 @@ public class Server {
         SocketChannel clientChannel = (SocketChannel)key.channel();
         ClientState clientState = (ClientState)key.attachment();
 
+        /// Чекаем не ушел ли клиент во время ожидания ключа
+        if(clientState.phase == ClientState.Phase.WAITING) {
+            ByteBuffer testBuffer = ByteBuffer.allocate(8);
+            if(clientChannel.read(testBuffer) == -1){
+                System.out.println("Client " + clientState.name + " aborted.");
+                close(key);
+            }
+            return;
+        }
+
         int n = clientChannel.read(clientState.readBuffer);
         if(n == -1) {
             close(key);
@@ -102,18 +127,12 @@ public class Server {
 
         /// записываем имя в состояние клиента
         clientState.name = new String(b.array(), 0, nullBytePosition, StandardCharsets.US_ASCII);
-        System.out.println("Accepted name: \"" + clientState.name + "\" from " + clientChannel.getRemoteAddress());
+        log("Got name " + clientState.name + ", sending to generation");
 
-        /// Записываем клиенту какой-то ответ в его выходной буфер
-        //String answer = "Got your name: " + clientState.name;
+        /// Отправляем клиента на ожидание генерации ключа
+        clientState.phase = ClientState.Phase.WAITING;
+        submitGeneration(key, clientState.name);
 
-        int longAnswer_size = 5*1024*1024;
-        byte[] longAnswer = new byte[longAnswer_size];
-        Arrays.fill(longAnswer, (byte)'b');
-        longAnswer[longAnswer_size - 1] = '\n';
-        clientState.writeBuffer = ByteBuffer.wrap(longAnswer);
-        //clientState.writeBuffer = ByteBuffer.wrap(answer.getBytes(StandardCharsets.US_ASCII));
-        key.interestOps(SelectionKey.OP_WRITE);//Помечаем что теперь нас интересует возможность писать в буфер
     }
 
 
@@ -122,7 +141,7 @@ public class Server {
         ClientState clientState = (ClientState)key.attachment();
 
         int n = clientChannel.write(clientState.writeBuffer);
-        System.out.println("Written to: " + clientState.name + n + " bytes. Remaining: " + clientState.writeBuffer.remaining());
+        System.out.println("Written to: " + clientState.name + n + "  bytes. Remaining: " + clientState.writeBuffer.remaining());
 
         if(!clientState.writeBuffer.hasRemaining()) {
             close(key);
@@ -138,5 +157,48 @@ public class Server {
             key.channel().close();
         } catch (IOException ignored) {
         }
+    }
+
+
+    static byte[] generate(String name) throws InterruptedException {
+        log("Начинаю генерацию для " + name);
+        Thread.sleep(5000);
+        log("Закончил генерацию для " + name);
+        return ("Keys for " + name + "\n").getBytes(StandardCharsets.US_ASCII);
+    }
+
+
+    static void submitGeneration(SelectionKey key, String name) {
+        generators.submit(() -> {
+            try {
+                byte[] data = generate(name);
+                ready.add(new Result(key, data));
+                selector.wakeup();
+            } catch (Exception e) {
+                log("Ошибка генерации для " + name + ": " + e);
+            }
+        });
+    }
+
+
+    static void processReady() {
+        Result r;
+        while ((r = ready.poll()) != null) {
+            SelectionKey key = r.key();
+            if (!key.isValid()) {
+                log("Результат готов, но клиент уже ушёл");
+                continue;
+            }
+            ClientState st = (ClientState) key.attachment();
+            st.writeBuffer = ByteBuffer.wrap(r.data());
+            st.phase = ClientState.Phase.WRITING;
+            key.interestOps(SelectionKey.OP_WRITE);
+            log("Ключи для " + st.name + " готовы, начинаю отправку");
+        }
+    }
+
+
+    static void log(String msg) {
+        System.out.printf("%tT [%s] %s%n", System.currentTimeMillis(), Thread.currentThread().getName(), msg);
     }
 }

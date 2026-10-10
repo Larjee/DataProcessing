@@ -49,7 +49,7 @@ public class Client {
             }
 
             byte[] response = server.getInputStream().readAllBytes();
-            //System.out.println(new String(response, 0, response.length, StandardCharsets.US_ASCII));
+            System.out.println(new String(response, 0, response.length, StandardCharsets.US_ASCII));
         }
     }
 
