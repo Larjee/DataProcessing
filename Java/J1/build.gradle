@@ -1,0 +1,30 @@
+plugins {
+    id 'java'
+}
+
+group = 'ru.nsu.munkuev'
+version = '1.0-SNAPSHOT'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.10.0')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    implementation 'org.bouncycastle:bcpkix-jdk18on:1.78.1'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+tasks.register('copyDeps', Copy) {
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('deps')
+}
+
+tasks.named('build') {
+    dependsOn 'copyDeps'
+}
